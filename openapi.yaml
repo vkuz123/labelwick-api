@@ -1,0 +1,266 @@
+openapi: 3.1.0
+info:
+  title: Labelwick API
+  version: "2026-09-01"
+  description: Quote shipping rates, buy carrier labels and track parcels.
+servers:
+  - url: https://api.labelwick.com/v1
+security:
+  - bearerKey: []
+paths:
+  /shipments:
+    post:
+      operationId: createShipment
+      summary: Create a shipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShipmentCreate" }
+      responses:
+        "201":
+          description: The shipment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shipment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      operationId: listShipments
+      summary: List shipments, newest first
+      responses:
+        "200":
+          description: Up to 100 shipments.
+  /shipments/{id}:
+    get:
+      operationId: getShipment
+      summary: Retrieve a shipment
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The shipment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shipment" }
+        "404": { $ref: "#/components/responses/Error" }
+  /rates:
+    post:
+      operationId: quoteRates
+      summary: Quote rates for a shipment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shipment]
+              properties:
+                shipment: { type: string }
+                carriers: { type: array, items: { $ref: "#/components/schemas/CarrierCode" } }
+                services: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: Rates, cheapest first.
+          headers:
+            Labelwick-Partial:
+              description: "true when a carrier did not answer within 5 seconds."
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { const: list }
+                  data: { type: array, items: { $ref: "#/components/schemas/Rate" } }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /labels:
+    post:
+      operationId: buyLabel
+      summary: Buy a label for a rate
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rate]
+              properties:
+                rate: { type: string }
+                label_format: { type: string, enum: [pdf_4x6, pdf_letter, png_4x6, zpl_4x6], default: pdf_4x6 }
+                reference: { type: string, maxLength: 64 }
+      responses:
+        "201":
+          description: The label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Label" }
+        "400": { $ref: "#/components/responses/Error" }
+        "402": { $ref: "#/components/responses/Error" }
+    get:
+      operationId: listLabels
+      summary: List labels, newest first
+      parameters:
+        - name: tracking_number
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Up to 100 labels.
+  /labels/{id}:
+    get:
+      operationId: getLabel
+      summary: Retrieve a label
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: The label.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Label" }
+        "404": { $ref: "#/components/responses/Error" }
+  /labels/{id}/void:
+    post:
+      operationId: voidLabel
+      summary: Void a label and refund its postage
+      description: >
+        Cancels the label with the carrier. The carrier answers during the request, so the response is final:
+        status is voided and the refund is issued to the balance. Emits label.voided.
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "200":
+          description: The voided label, with refund.status issued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Label" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: label_in_transit or label_already_voided.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: void_window_expired (more than 28 days after purchase).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+components:
+  securitySchemes:
+    bearerKey:
+      type: http
+      scheme: bearer
+      description: A secret key, lw_test_… or lw_live_….
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: { type: string, maxLength: 255 }
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    CarrierCode:
+      type: string
+      enum: [usps, ups, fedex, dhl_express]
+    Address:
+      type: object
+      required: [street1, city, postal_code, country]
+      properties:
+        name: { type: string }
+        company: { type: string }
+        street1: { type: string }
+        street2: { type: string }
+        city: { type: string }
+        state: { type: string, description: Required for US and CA. }
+        postal_code: { type: string }
+        country: { type: string, description: ISO 3166-1 alpha-2. }
+        phone: { type: string }
+    Parcel:
+      type: object
+      required: [length, width, height, weight]
+      properties:
+        length: { type: number, description: Inches. }
+        width: { type: number }
+        height: { type: number }
+        weight: { type: number, maximum: 2400, description: Ounces. }
+    ShipmentCreate:
+      type: object
+      required: [from_address, to_address, parcel]
+      properties:
+        from_address: { $ref: "#/components/schemas/Address" }
+        to_address: { $ref: "#/components/schemas/Address" }
+        parcel: { $ref: "#/components/schemas/Parcel" }
+        customs: { type: object }
+        verify_address: { type: boolean, default: false }
+    Shipment:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: shipment }
+        status: { type: string, enum: [created, labelled, delivered] }
+        from_address: { $ref: "#/components/schemas/Address" }
+        to_address: { $ref: "#/components/schemas/Address" }
+        parcel: { $ref: "#/components/schemas/Parcel" }
+        customs: { type: [object, "null"] }
+        created_at: { type: string, format: date-time }
+    Rate:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: rate }
+        shipment: { type: string }
+        carrier: { $ref: "#/components/schemas/CarrierCode" }
+        service: { type: string }
+        amount: { type: integer, description: Cents. }
+        currency: { type: string }
+        delivery_days: { type: integer, description: Estimated business days in transit. }
+        delivery_guaranteed: { type: boolean }
+        expires_at: { type: string, format: date-time }
+    Refund:
+      type: object
+      properties:
+        status: { type: string, enum: [issued] }
+        amount: { type: integer }
+        currency: { type: string }
+    Label:
+      type: object
+      properties:
+        id: { type: string }
+        object: { const: label }
+        shipment: { type: string }
+        rate: { type: string }
+        carrier: { $ref: "#/components/schemas/CarrierCode" }
+        service: { type: string }
+        tracking_number: { type: string }
+        label_url: { type: string, format: uri }
+        label_format: { type: string }
+        status: { type: string, enum: [purchased, voided] }
+        refund:
+          oneOf:
+            - { $ref: "#/components/schemas/Refund" }
+            - { type: "null" }
+        reference: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [type, code, message, request_id]
+          properties:
+            type: { type: string, enum: [invalid_request, authentication, balance, rate_limit, carrier, api] }
+            code: { type: string }
+            message: { type: string }
+            param: { type: string }
+            request_id: { type: string }
