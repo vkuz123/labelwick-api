@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Labelwick API
-  version: "2026-09-01"
+  version: "2026-12-01"
   description: Quote shipping rates, buy carrier labels and track parcels.
 servers:
   - url: https://api.labelwick.com/v1
@@ -125,20 +125,27 @@ paths:
       operationId: voidLabel
       summary: Void a label and refund its postage
       description: >
-        Cancels the label with the carrier. The carrier answers during the request, so the response is final:
-        status is voided and the refund is issued to the balance. Emits label.voided.
+        Asks the carrier to cancel the label. Carriers settle voids in batches, so the request is accepted, not final:
+        status is void_pending and refund.status is pending. When the carrier confirms (within 24 hours, 72 for
+        dhl_express), the refund is issued and label.voided is sent. If the carrier finds a scan, the label returns
+        to purchased and label.void_rejected is sent.
       parameters:
         - { $ref: "#/components/parameters/Id" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
       responses:
+        "202":
+          description: Void accepted (API version 2026-12-01 and later). status void_pending, refund.status pending.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Label" }
         "200":
-          description: The voided label, with refund.status issued.
+          description: Void accepted (API versions before 2026-12-01). Same body as 202.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Label" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
-          description: label_in_transit or label_already_voided.
+          description: label_in_transit, or label_already_voided (also while a void is pending).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -230,7 +237,7 @@ components:
     Refund:
       type: object
       properties:
-        status: { type: string, enum: [issued] }
+        status: { type: string, enum: [pending, issued] }
         amount: { type: integer }
         currency: { type: string }
     Label:
@@ -245,7 +252,7 @@ components:
         tracking_number: { type: string }
         label_url: { type: string, format: uri }
         label_format: { type: string }
-        status: { type: string, enum: [purchased, voided] }
+        status: { type: string, enum: [purchased, void_pending, voided] }
         refund:
           oneOf:
             - { $ref: "#/components/schemas/Refund" }

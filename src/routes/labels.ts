@@ -1,21 +1,24 @@
 /**
  * /v1/labels: buy, retrieve, list and void labels.
  *
- * Void: the carrier cancels the label during the request, so the response is final. A successful void
- * returns 200 with status "voided", credits the balance, and emits label.voided.
+ * Void: carriers settle voids in batches, so a void request is accepted, not final. The label moves to
+ * "void_pending" with a pending refund; src/jobs/void-confirmation.ts credits the balance and emits
+ * label.voided when the carrier confirms, or emits label.void_rejected. From API version 2026-12-01 the
+ * request answers 202 Accepted; older versions keep 200 OK with the same body.
  */
 import { Router } from "express";
 import { carrierFor, VOID_WINDOW_DAYS, type CarrierCode } from "../carriers/index.ts";
 import { ApiError, missingParameter, notFound } from "../lib/errors.ts";
 import { newId, storeFor, type Label } from "../lib/store.ts";
 import { requirePermission } from "../middleware/auth.ts";
+import { ASYNC_VOID_VERSION, atLeast } from "../lib/version.ts";
 import { emit } from "../webhooks/events.ts";
 
 const FORMATS = ["pdf_4x6", "pdf_letter", "png_4x6", "zpl_4x6"];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Public shape: internal fields never leave the service. */
-export const serialize = ({ first_scan_at: _scan, ...label }: Label) => label;
+export const serialize = ({ first_scan_at: _scan, void_ref: _ref, ...label }: Label) => label;
 
 export const labels = Router();
 
@@ -67,7 +70,7 @@ labels.post("/:id/void", requirePermission("labels:write"), async (req, res) => 
   const store = storeFor(req.ctx.mode);
   const label = store.labels.get(String(req.params.id));
   if (!label) throw notFound("label_not_found", "label");
-  if (label.status === "voided") {
+  if (label.status === "voided" || label.status === "void_pending") {
     throw new ApiError(409, "invalid_request", "label_already_voided", "This label was already voided.");
   }
   if (Date.now() - Date.parse(label.created_at) > VOID_WINDOW_DAYS * DAY_MS) {
@@ -77,16 +80,16 @@ labels.post("/:id/void", requirePermission("labels:write"), async (req, res) => 
     throw new ApiError(409, "invalid_request", "label_in_transit", "The carrier already scanned this parcel.");
   }
 
-  const result = await carrierFor(label.carrier as CarrierCode, req.ctx.mode).voidLabel(label.tracking_number);
+  const result = await carrierFor(label.carrier as CarrierCode, req.ctx.mode).requestVoid(label.tracking_number);
   if (!result.ok) {
     label.first_scan_at = new Date().toISOString();
     throw new ApiError(409, "invalid_request", "label_in_transit", "The carrier already scanned this parcel.");
   }
 
+  // The refund is credited by the confirmation job, not here.
   const rate = store.rates.get(label.rate)!;
-  store.balance += rate.amount;
-  label.status = "voided";
-  label.refund = { status: "issued", amount: rate.amount, currency: rate.currency };
-  emit("label.voided", serialize(label));
-  res.status(200).json(serialize(label));
+  label.status = "void_pending";
+  label.void_ref = result.ref;
+  label.refund = { status: "pending", amount: rate.amount, currency: rate.currency };
+  res.status(atLeast(req.ctx.version, ASYNC_VOID_VERSION) ? 202 : 200).json(serialize(label));
 });

@@ -22,8 +22,8 @@ export interface Rate {
   amount: number; currency: string; delivery_days: number; delivery_guaranteed: boolean; expires_at: string;
 }
 
-export type LabelStatus = "purchased" | "voided";
-export interface Refund { status: "issued"; amount: number; currency: string }
+export type LabelStatus = "purchased" | "void_pending" | "voided";
+export interface Refund { status: "pending" | "issued"; amount: number; currency: string }
 
 export interface Label {
   id: string; object: "label"; shipment: string; rate: string; carrier: string; service: string;
@@ -31,6 +31,8 @@ export interface Label {
   refund: Refund | null; reference: string | null; created_at: string;
   /** Internal: set by the tracking poller at the carrier's first scan. Never serialized. */
   first_scan_at?: string;
+  /** Internal: the carrier's reference for a pending void request. Never serialized. */
+  void_ref?: string;
 }
 
 export const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString("base64url").slice(0, 10)}`;

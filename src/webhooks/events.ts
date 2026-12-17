@@ -8,6 +8,7 @@ import { newId } from "../lib/store.ts";
 export const EVENT_TYPES = [
   "label.purchased",
   "label.voided",
+  "label.void_rejected",
   "tracking.updated",
   "tracking.delivered",
   "tracking.exception",

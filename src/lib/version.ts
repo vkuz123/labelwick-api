@@ -4,10 +4,13 @@
  */
 import { ApiError } from "./errors.ts";
 
-export const API_VERSIONS = ["2025-06-01", "2026-03-01", "2026-09-01"] as const;
+export const API_VERSIONS = ["2025-06-01", "2026-03-01", "2026-09-01", "2026-12-01"] as const;
 export type ApiVersion = (typeof API_VERSIONS)[number];
 
-export const CURRENT_VERSION: ApiVersion = "2026-09-01";
+export const CURRENT_VERSION: ApiVersion = "2026-12-01";
+
+/** From this version, POST /v1/labels/{id}/void answers 202 Accepted instead of 200 OK. */
+export const ASYNC_VOID_VERSION = "2026-12-01";
 
 export function resolveVersion(header: string | undefined, accountDefault: ApiVersion): ApiVersion {
   if (!header) return accountDefault;
